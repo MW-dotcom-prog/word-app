@@ -23,6 +23,15 @@ export interface WordListMeta {
   rawCount: number;
 }
 
+export interface CustomWordList {
+  /** Reserved prefix `custom-`; also used to detect stale active ids. */
+  id: string;
+  name: string;
+  createdAt: string;
+  /** Display forms, deduped case-insensitively. Keys are lowercased on use. */
+  words: string[];
+}
+
 export interface DataMeta {
   version: string;
   generatedAt: string;
@@ -78,6 +87,8 @@ export interface AppState {
   daily: Record<string, DailyStat>;
   /** Keyed by lowercase word; value is the date it was favorited. */
   favorites: Record<string, string>;
+  /** User-imported word lists. Definitions are resolved separately and cached. */
+  customLists: CustomWordList[];
 }
 
 export type NewRating = 'know' | 'fuzzy' | 'unknown';

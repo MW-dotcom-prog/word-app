@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon';
 
 export function ProgressBar({
@@ -133,7 +134,9 @@ export function ConfirmDialog({
 
   if (!open) return null;
 
-  return (
+  // Portal to <body>: page-level transforms (the entrance animation) otherwise
+  // become containing blocks for position:fixed and push dialogs off-screen.
+  const dialog = (
     <div className="dialog-backdrop" role="presentation" onClick={dismiss}>
       <div
         className="dialog"
@@ -159,4 +162,6 @@ export function ConfirmDialog({
       </div>
     </div>
   );
+
+  return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 }

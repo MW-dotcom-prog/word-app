@@ -44,10 +44,13 @@ const AccountContext = createContext<AccountContextValue | null>(null);
 const stateHasData = (value: AppState): boolean =>
   Object.keys(value.progress).length > 0 ||
   Object.keys(value.favorites).length > 0 ||
+  value.customLists.length > 0 ||
   Object.values(value.daily).some((day) => day.newCount + day.reviewCount > 0);
 
-const stateSummary = (value: AppState): string =>
-  `已学 ${Object.keys(value.progress).length} 词 · 收藏 ${Object.keys(value.favorites).length} 个`;
+const stateSummary = (value: AppState): string => {
+  const lists = value.customLists.length > 0 ? ` · 自定义词库 ${value.customLists.length} 个` : '';
+  return `已学 ${Object.keys(value.progress).length} 词 · 收藏 ${Object.keys(value.favorites).length} 个${lists}`;
+};
 
 function friendlyAuthError(message: string): string {
   if (/invalid login credentials/i.test(message)) return '邮箱或密码不正确';

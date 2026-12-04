@@ -2,11 +2,13 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ErrorState, LoadingState, ProgressBar, StatTile } from '../components/Common';
 import { Icon } from '../components/Icon';
+import { customListKeys } from '../lib/customLists';
 import { loadListKeys, loadMeta } from '../lib/data';
 import { addDays, formatDateLabel, todayKey } from '../lib/date';
 import { computeStreak, getDaily, getLearnedCount, getTotals } from '../lib/selectors';
 import { accuracyPercent } from '../lib/srs';
 import { useAsync } from '../lib/useAsync';
+import { getKnownWordTotals, listSummaries } from '../lib/wordLists';
 import { useAppState } from '../state/AppState';
 
 interface DayPoint {
@@ -95,6 +97,8 @@ export default function StatsPage() {
 
   const meta = metaState.data;
   const listKeys = keysState.data;
+  const summaries = listSummaries(meta, state);
+  const known = getKnownWordTotals(listKeys, state.customLists, state.progress);
   const yMax = niceMax(Math.max(...days.map((day) => day.total), 1));
   const active = days.find((day) => day.key === activeKey) ?? null;
   const peak = days.reduce(
@@ -103,7 +107,7 @@ export default function StatsPage() {
   );
   const windowTotal = days.reduce((sum, day) => sum + day.total, 0);
   const overallPercent =
-    meta.uniqueWords > 0 ? Math.round((totals.learned / meta.uniqueWords) * 100) : 0;
+    known.total > 0 ? Math.round((known.learned / known.total) * 100) : 0;
   const axisLabelIndices = new Set([0, 3, 6, 9, 13]);
 
   return (
@@ -250,7 +254,7 @@ export default function StatsPage() {
         <div className="section-heading">
           <h2>词库完成度</h2>
           <span className="muted small">
-            {totals.learned} / {meta.uniqueWords}
+            {known.learned} / {known.total}
           </span>
         </div>
         <div className="overall-completion">
@@ -258,18 +262,30 @@ export default function StatsPage() {
             <span>去重词库总完成度</span>
             <strong>{overallPercent}%</strong>
           </div>
-          <ProgressBar value={totals.learned} max={meta.uniqueWords} label="总词库完成度" />
+          <ProgressBar value={known.learned} max={known.total} label="总词库完成度" />
         </div>
 
         <div className="stats-list-rows">
-          {meta.lists.map((list) => {
-            const keys = listKeys[list.id] ?? [];
+          {summaries.map((summary) => {
+            const customList =
+              summary.kind === 'custom'
+                ? state.customLists.find((list) => list.id === summary.id)
+                : null;
+            const keys =
+              summary.kind === 'custom'
+                ? customList
+                  ? customListKeys(customList)
+                  : []
+                : (listKeys[summary.id] ?? []);
             const learned = getLearnedCount(keys, state.progress);
             return (
-              <div className={`stats-list-row list-${list.id}`} key={list.id}>
+              <div
+                className={`stats-list-row list-${summary.id}${summary.kind === 'custom' ? ' list-custom' : ''}`}
+                key={summary.id}
+              >
                 <div className="stats-list-head">
-                  <span className="list-badge">{list.short}</span>
-                  <span className="stats-list-name">{list.name}</span>
+                  <span className="list-badge">{summary.short}</span>
+                  <span className="stats-list-name">{summary.name}</span>
                   <span className="stats-list-count">
                     {learned} / {keys.length}
                   </span>
@@ -277,7 +293,7 @@ export default function StatsPage() {
                 <ProgressBar
                   value={learned}
                   max={keys.length}
-                  label={`${list.name}完成度`}
+                  label={`${summary.name}完成度`}
                 />
               </div>
             );

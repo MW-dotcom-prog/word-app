@@ -1,8 +1,10 @@
-import type { AppState, DailyStat, StudyOrder, WordProgress } from '../types';
+import type { AppState, CustomWordList, DailyStat, StudyOrder, WordProgress } from '../types';
+import { normalizeCustomLists } from './customLists';
 import { isValidDateKey } from './date';
 import { MAX_STAGE } from './srs';
 
 export const STORAGE_KEY = 'shici-state-v1';
+export const DEFAULT_LIST_ID = 'gaokao';
 export const DEFAULT_DAILY_GOAL = 20;
 export const DAILY_GOAL_OPTIONS = [5, 10, 15, 20, 30, 50] as const;
 
@@ -15,7 +17,7 @@ export function createDefaultState(): AppState {
   return {
     version: 1,
     settings: {
-      activeListId: 'gaokao',
+      activeListId: DEFAULT_LIST_ID,
       dailyGoal: DEFAULT_DAILY_GOAL,
       studyOrder: 'sequential',
       reminderEnabled: false,
@@ -24,6 +26,7 @@ export function createDefaultState(): AppState {
     progress: {},
     daily: {},
     favorites: {},
+    customLists: [],
   };
 }
 
@@ -97,11 +100,19 @@ export const LOCAL_UPDATED_KEY = 'shici-local-updated-at';
 export function normalizeState(value: unknown): AppState | null {
   if (!isRecord(value) || value.version !== 1) return null;
   const fallback = createDefaultState();
+  const customLists: CustomWordList[] = normalizeCustomLists(value.customLists);
   const settings = isRecord(value.settings) ? value.settings : {};
-  const activeListId =
+  let activeListId =
     typeof settings.activeListId === 'string' && settings.activeListId
       ? settings.activeListId
       : fallback.settings.activeListId;
+  // A removed custom list must not leave Today pointing at a missing source.
+  if (
+    activeListId.startsWith('custom-') &&
+    !customLists.some((list) => list.id === activeListId)
+  ) {
+    activeListId = DEFAULT_LIST_ID;
+  }
   const dailyGoal =
     typeof settings.dailyGoal === 'number' && Number.isFinite(settings.dailyGoal)
       ? Math.min(200, Math.max(1, Math.round(settings.dailyGoal)))
@@ -153,6 +164,7 @@ export function normalizeState(value: unknown): AppState | null {
     progress,
     daily,
     favorites,
+    customLists,
   };
 }
 

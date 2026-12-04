@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultState } from '../src/lib/storage';
 import { reducer } from '../src/state/reducer';
+import type { CustomWordList } from '../src/types';
 
 const TODAY = '2026-10-18';
 const TOMORROW = '2026-10-19';
@@ -314,5 +315,81 @@ describe('reset action', () => {
       reminderEnabled: false,
       reminderTime: '20:00',
     });
+  });
+});
+
+describe('custom list actions', () => {
+  const LIST: CustomWordList = {
+    id: 'custom-abc123',
+    name: '我的词库',
+    createdAt: '2026-12-03T08:00:00.000Z',
+    words: ['apple', 'banana'],
+  };
+
+  it('adds a valid custom list', () => {
+    const next = reducer(createDefaultState(), { type: 'addCustomList', list: LIST });
+    expect(next.customLists).toEqual([LIST]);
+  });
+
+  it('ignores duplicate ids and invalid lists', () => {
+    const once = reducer(createDefaultState(), { type: 'addCustomList', list: LIST });
+
+    expect(reducer(once, { type: 'addCustomList', list: LIST })).toBe(once);
+    expect(
+      reducer(once, {
+        type: 'addCustomList',
+        list: { ...LIST, id: 'custom-abc124', words: [] },
+      }),
+    ).toBe(once);
+  });
+
+  it('enforces the list count cap', () => {
+    const state = createDefaultState();
+    state.customLists = Array.from({ length: 20 }, (_, index) => ({
+      id: `custom-list-${index}`,
+      name: `List ${index}`,
+      createdAt: '2026-12-03T08:00:00.000Z',
+      words: [`word${index}`],
+    }));
+
+    const next = reducer(state, {
+      type: 'addCustomList',
+      list: { ...LIST, id: 'custom-extra-1' },
+    });
+    expect(next).toBe(state);
+  });
+
+  it('removes a list but keeps progress and favorites', () => {
+    let state = reducer(createDefaultState(), { type: 'addCustomList', list: LIST });
+    state = reducer(state, { type: 'setActiveList', listId: LIST.id });
+    state = reducer(state, { type: 'learn', word: 'apple', rating: 'know', today: TODAY });
+    state = reducer(state, { type: 'toggleFavorite', word: 'apple', today: TODAY });
+
+    const next = reducer(state, { type: 'removeCustomList', listId: LIST.id });
+
+    expect(next.customLists).toEqual([]);
+    expect(next.settings.activeListId).toBe('gaokao');
+    expect(next.progress.apple).toBeDefined();
+    expect(next.favorites.apple).toBe(TODAY);
+  });
+
+  it('keeps the active list when removing another list', () => {
+    const state = createDefaultState();
+    state.customLists = [LIST, { ...LIST, id: 'custom-abc124', name: 'Other' }];
+    state.settings.activeListId = 'ielts';
+
+    const next = reducer(state, { type: 'removeCustomList', listId: LIST.id });
+
+    expect(next.settings.activeListId).toBe('ielts');
+    expect(next.customLists.map((list) => list.id)).toEqual(['custom-abc124']);
+  });
+
+  it('ignores unknown removals and keeps lists on resetProgress', () => {
+    const state = reducer(createDefaultState(), { type: 'addCustomList', list: LIST });
+
+    expect(reducer(state, { type: 'removeCustomList', listId: 'custom-missing' })).toBe(
+      state,
+    );
+    expect(reducer(state, { type: 'resetProgress' }).customLists).toEqual([LIST]);
   });
 });

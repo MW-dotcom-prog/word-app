@@ -1,13 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { DictEntry, NewRating, ReviewRating } from '../types';
-import {
-  findActiveList,
-  indexDictionary,
-  loadDictionary,
-  loadListKeys,
-  loadMeta,
-} from '../lib/data';
+import { customWordDisplayMap } from '../lib/customLists';
+import { resolveCustomWord } from '../lib/customWordData';
+import { indexDictionary, loadDictionary, loadMeta } from '../lib/data';
 import { todayKey } from '../lib/date';
 import {
   getDaily,
@@ -19,6 +15,7 @@ import {
 } from '../lib/selectors';
 import { AUTO_UNFAVORITE_STREAK } from '../lib/srs';
 import { useAsync } from '../lib/useAsync';
+import { loadKeysForList, resolveActiveList } from '../lib/wordLists';
 import { useAppState } from '../state/AppState';
 import { ConfirmDialog, EmptyState, ErrorState, LoadingState, ProgressBar } from './Common';
 import { FavoriteButton } from './FavoriteButton';
@@ -30,6 +27,18 @@ type StudyMode = 'learn' | 'review';
 type StudyScope = 'all' | 'favorites';
 type QueueReason = 'ok' | 'empty' | 'exhausted';
 type Tone = 'good' | 'mid' | 'bad';
+
+interface QueueWord {
+  /** Lowercase progress/favorite key. */
+  key: string;
+  /** Display form, preferring the bundled dictionary/custom list casing. */
+  word: string;
+}
+
+type ResolutionState =
+  | { status: 'loading' }
+  | { status: 'ready'; entry: DictEntry; phonetic: string | null }
+  | { status: 'error'; message: string };
 
 interface RatingOption {
   rating: NewRating | ReviewRating;
@@ -69,17 +78,20 @@ export function StudySession({
   const exitTarget = isFavoriteScope ? '/favorites' : '/';
 
   const metaState = useAsync(loadMeta, []);
-  const activeList = findActiveList(metaState.data, state.settings.activeListId);
+  const activeList = resolveActiveList(metaState.data, state);
   const keysState = useAsync<{ listId: string | null; keys: string[] }>(
     async () => {
       if (mode !== 'learn' || !activeList) return { listId: null, keys: [] };
-      return { listId: activeList.id, keys: await loadListKeys(activeList.id) };
+      return {
+        listId: activeList.id,
+        keys: await loadKeysForList(state, activeList.id),
+      };
     },
-    [activeList?.id, mode],
+    [activeList?.id, mode, state.customLists],
   );
   const dictState = useAsync(loadDictionary, []);
 
-  const [queue, setQueue] = useState<DictEntry[] | null>(null);
+  const [queue, setQueue] = useState<QueueWord[] | null>(null);
   const [reason, setReason] = useState<QueueReason>('ok');
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
@@ -89,7 +101,27 @@ export function StudySession({
   const [isExtraSession, setIsExtraSession] = useState(false);
   const [sessionVersion, setSessionVersion] = useState(0);
   const [autoToast, setAutoToast] = useState<string | null>(null);
+  const [resolutions, setResolutions] = useState<Record<string, ResolutionState>>({});
+  const [resolutionRetryToken, setResolutionRetryToken] = useState(0);
   const ratingLock = useRef(false);
+  const resolutionStartedRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+
+  const dictionaryIndex = useMemo(
+    () => (dictState.data ? indexDictionary(dictState.data) : null),
+    [dictState.data],
+  );
+  const displayByKey = useMemo(
+    () => customWordDisplayMap(state.customLists),
+    [state.customLists],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!autoToast) return;
@@ -98,8 +130,10 @@ export function StudySession({
   }, [autoToast]);
 
   // Snapshot the queue once. State updates caused by rating must not mutate it.
+  // Definitions for out-of-dictionary words are resolved lazily below, so this
+  // effect never waits on the network.
   useEffect(() => {
-    if (queue !== null || !dictState.data) return;
+    if (queue !== null || !dictionaryIndex) return;
 
     // Wait for the list metadata AND the exact list's keys. Without the id
     // check, the initial empty placeholder result can be mistaken for an
@@ -111,16 +145,17 @@ export function StudySession({
       return;
     }
 
-    const dictionary = indexDictionary(dictState.data);
+    const toQueueWord = (key: string): QueueWord => ({
+      key,
+      word: dictionaryIndex.get(key)?.w ?? displayByKey.get(key) ?? key,
+    });
 
     if (isFavoriteScope) {
-      let entries = getFavoriteKeys(state.favorites)
-        .map((key) => dictionary.get(key))
-        .filter((entry): entry is DictEntry => Boolean(entry));
-      if (state.settings.studyOrder === 'random') entries = shuffle(entries);
+      let keys = getFavoriteKeys(state.favorites);
+      if (state.settings.studyOrder === 'random') keys = shuffle(keys);
       setIsExtraSession(false);
-      setReason(entries.length > 0 ? 'ok' : 'empty');
-      setQueue(entries);
+      setReason(keys.length > 0 ? 'ok' : 'empty');
+      setQueue(keys.map(toQueueWord));
       return;
     }
 
@@ -135,31 +170,80 @@ export function StudySession({
         batchSize,
         state.settings.studyOrder,
       );
-      const entries = keys
-        .map((key) => dictionary.get(key))
-        .filter((entry): entry is DictEntry => Boolean(entry));
-      setReason(entries.length > 0 ? 'ok' : 'exhausted');
-      setQueue(entries);
+      setReason(keys.length > 0 ? 'ok' : 'exhausted');
+      setQueue(keys.map(toQueueWord));
       return;
     }
 
     setIsExtraSession(false);
-    const entries = getDueWords(state, sessionDate, state.settings.studyOrder)
-      .map(([key]) => dictionary.get(key))
-      .filter((entry): entry is DictEntry => Boolean(entry));
-    setReason(entries.length > 0 ? 'ok' : 'empty');
-    setQueue(entries);
+    const keys = getDueWords(state, sessionDate, state.settings.studyOrder).map(
+      ([key]) => key,
+    );
+    setReason(keys.length > 0 ? 'ok' : 'empty');
+    setQueue(keys.map(toQueueWord));
   }, [
     queue,
-    dictState.data,
+    dictionaryIndex,
     keysState.data,
     activeList,
     mode,
     isFavoriteScope,
     sessionDate,
     state,
+    displayByKey,
     sessionVersion,
   ]);
+
+  // Resolve meanings for the current card and the next two, so a card is
+  // usually ready by the time it is revealed. Results are keyed by word and
+  // never touch the queue order.
+  useEffect(() => {
+    if (!queue || !dictionaryIndex) return;
+    const targets = queue.slice(index, index + 3);
+
+    for (const item of targets) {
+      if (dictionaryIndex.has(item.key)) continue;
+      if (resolutionStartedRef.current.has(item.key)) continue;
+      resolutionStartedRef.current.add(item.key);
+      setResolutions((previous) => ({
+        ...previous,
+        [item.key]: { status: 'loading' },
+      }));
+
+      resolveCustomWord(item.word)
+        .then((result) => {
+          if (!mountedRef.current) return;
+          setResolutions((previous) => ({
+            ...previous,
+            [item.key]: {
+              status: 'ready',
+              entry: result.entry,
+              phonetic: result.phonetic,
+            },
+          }));
+        })
+        .catch((error: unknown) => {
+          if (!mountedRef.current) return;
+          setResolutions((previous) => ({
+            ...previous,
+            [item.key]: {
+              status: 'error',
+              message: error instanceof Error ? error.message : '释义加载失败',
+            },
+          }));
+        });
+    }
+  }, [queue, index, dictionaryIndex, sessionVersion, resolutionRetryToken]);
+
+  const retryResolution = (key: string) => {
+    resolutionStartedRef.current.delete(key);
+    setResolutions((previous) => {
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+    setResolutionRetryToken((value) => value + 1);
+  };
 
   const error = dictState.error ?? (mode === 'learn' ? metaState.error ?? keysState.error : null);
   const isLoading = !error && queue === null;
@@ -176,7 +260,7 @@ export function StudySession({
     window.setTimeout(() => {
       ratingLock.current = false;
     }, 260);
-    const word = current.w.toLowerCase();
+    const word = current.key;
     const hasProgress = Boolean(state.progress[word]);
     const priorStreak = state.progress[word]?.correctStreak ?? 0;
     const wasFavorite = Boolean(state.favorites[word]);
@@ -243,6 +327,9 @@ export function StudySession({
     setFinished(false);
     setCounts({ good: 0, mid: 0, bad: 0 });
     setIsExtraSession(false);
+    setResolutions({});
+    resolutionStartedRef.current.clear();
+    setResolutionRetryToken(0);
     setSessionVersion((value) => value + 1);
   };
 
@@ -337,11 +424,7 @@ export function StudySession({
           <EmptyState
             icon="bookmark"
             title="收藏里还没有可复习的单词"
-            description={
-              Object.keys(state.favorites).length > 0
-                ? '收藏的词库外单词暂不支持专项复习，可以在词典中查看。'
-                : '先去学习或查词典，点击书签收藏单词。'
-            }
+            description="先去学习或查词典，点击书签收藏单词。"
           >
             <Link className="primary-button" to="/favorites">
               去收藏页
@@ -382,7 +465,7 @@ export function StudySession({
   }
 
   const current = queue[index];
-  const currentHasProgress = Boolean(state.progress[current.w.toLowerCase()]);
+  const currentHasProgress = Boolean(state.progress[current.key]);
   const ratings = isFavoriteScope
     ? currentHasProgress
       ? REVIEW_RATINGS
@@ -390,7 +473,24 @@ export function StudySession({
     : mode === 'learn'
       ? LEARN_RATINGS
       : REVIEW_RATINGS;
-  const wordLength = current.w.length;
+  const localEntry = dictionaryIndex?.get(current.key) ?? null;
+  const currentResolution = resolutions[current.key];
+  const resolvedEntry =
+    currentResolution?.status === 'ready' ? currentResolution.entry : null;
+  const currentEntry = localEntry ?? resolvedEntry;
+  const displayWord = currentEntry?.w ?? current.word;
+  const currentPhonetic =
+    currentEntry?.us ??
+    currentEntry?.uk ??
+    (currentResolution?.status === 'ready' ? currentResolution.phonetic : null);
+  const resolutionError =
+    !currentEntry && currentResolution?.status === 'error'
+      ? currentResolution.message
+      : null;
+  const resolutionLoading =
+    !currentEntry &&
+    (!currentResolution || currentResolution.status === 'loading');
+  const wordLength = displayWord.length;
   const wordSizeClass =
     wordLength > 14
       ? ' is-very-long'
@@ -443,8 +543,8 @@ export function StudySession({
                   : `复习 · 第 ${index + 1} 个`}
             </span>
             <div className="study-card-actions">
-              <FavoriteButton word={current.w} />
-              <PronunciationControls word={current.w} />
+              <FavoriteButton word={displayWord} />
+              <PronunciationControls word={displayWord} />
             </div>
           </div>
 
@@ -454,29 +554,47 @@ export function StudySession({
             onClick={() => setRevealed((value) => !value)}
             aria-expanded={revealed}
           >
-            <span className={`study-word${wordSizeClass}`}>{current.w}</span>
+            <span className={`study-word${wordSizeClass}`}>{displayWord}</span>
             <span className="study-phonetics">
-              {current.us ? (
+              {currentEntry?.us ? (
                 <span>
-                  <em>US</em> /{current.us}/
+                  <em>US</em> /{currentEntry.us}/
                 </span>
               ) : null}
-              {current.uk ? (
+              {currentEntry?.uk ? (
                 <span>
-                  <em>UK</em> /{current.uk}/
+                  <em>UK</em> /{currentEntry.uk}/
                 </span>
               ) : null}
-              {!current.us && !current.uk ? <span className="muted">点击朗读</span> : null}
+              {!currentEntry?.us && !currentEntry?.uk && currentPhonetic ? (
+                <span>
+                  <em>IPA</em> /{currentPhonetic}/
+                </span>
+              ) : null}
+              {!currentEntry?.us && !currentEntry?.uk && !currentPhonetic ? (
+                <span className="muted">点击朗读</span>
+              ) : null}
             </span>
 
             {revealed ? (
-              <span className="study-meaning">
-                {current.t.map((line, lineIndex) => (
-                  <span className="meaning-line" key={lineIndex}>
-                    {line}
-                  </span>
-                ))}
-              </span>
+              currentEntry ? (
+                <span className="study-meaning">
+                  {currentEntry.t.map((line, lineIndex) => (
+                    <span className="meaning-line" key={lineIndex}>
+                      {line}
+                    </span>
+                  ))}
+                </span>
+              ) : resolutionError ? (
+                <span className="study-meaning study-meaning-muted">
+                  释义暂时无法获取
+                </span>
+              ) : (
+                <span className="study-meaning study-meaning-muted">
+                  <span className="spinner small" aria-hidden="true" />
+                  正在加载释义…
+                </span>
+              )
             ) : (
               <span className="study-hint">
                 <span className="hint-dot" aria-hidden="true" />
@@ -485,10 +603,23 @@ export function StudySession({
             )}
           </button>
 
+          {revealed && resolutionError ? (
+            <div className="study-resolution-error">
+              <span>{resolutionError}</span>
+              <button
+                type="button"
+                className="ghost-button compact"
+                onClick={() => retryResolution(current.key)}
+              >
+                重试
+              </button>
+            </div>
+          ) : null}
+
           {revealed ? (
             <WordDetailsSection
-              key={current.w}
-              word={current.w}
+              key={displayWord}
+              word={displayWord}
               autoOpen
               className="study-word-details"
             />
@@ -496,7 +627,13 @@ export function StudySession({
 
           <div className="study-card-footer">
             <span className="muted small">
-              {revealed ? '根据回忆程度选择' : '先在心里回想，再查看释义'}
+              {resolutionLoading
+                ? '正在加载释义…'
+                : resolutionError
+                  ? '释义加载失败，可先跳过或重试'
+                  : revealed
+                    ? '根据回忆程度选择'
+                    : '先在心里回想，再查看释义'}
             </span>
           </div>
         </div>

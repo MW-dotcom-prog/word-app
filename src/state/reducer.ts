@@ -1,11 +1,14 @@
 import type {
   AppState,
+  CustomWordList,
   DailyStat,
   NewRating,
   ReviewRating,
   StudyOrder,
 } from '../types';
+import { addCustomList as appendCustomList } from '../lib/customLists';
 import { AUTO_UNFAVORITE_STREAK, applyReview, initialProgress } from '../lib/srs';
+import { DEFAULT_LIST_ID } from '../lib/storage';
 
 export type AppAction =
   | { type: 'learn'; word: string; rating: NewRating; today: string }
@@ -15,6 +18,8 @@ export type AppAction =
   | { type: 'setDailyGoal'; goal: number }
   | { type: 'setStudyOrder'; order: StudyOrder }
   | { type: 'setReminder'; enabled?: boolean; time?: string }
+  | { type: 'addCustomList'; list: CustomWordList }
+  | { type: 'removeCustomList'; listId: string }
   | { type: 'replaceState'; state: AppState }
   | { type: 'resetProgress' };
 
@@ -173,6 +178,22 @@ export function reducer(state: AppState, action: AppAction): AppState {
           reminderTime: nextTime,
         },
       };
+    }
+
+    case 'addCustomList': {
+      const customLists = appendCustomList(state.customLists, action.list);
+      if (customLists === null) return state;
+      return { ...state, customLists };
+    }
+
+    case 'removeCustomList': {
+      if (!state.customLists.some((list) => list.id === action.listId)) return state;
+      const customLists = state.customLists.filter((list) => list.id !== action.listId);
+      const settings =
+        state.settings.activeListId === action.listId
+          ? { ...state.settings, activeListId: DEFAULT_LIST_ID }
+          : state.settings;
+      return { ...state, customLists, settings };
     }
 
     case 'replaceState':

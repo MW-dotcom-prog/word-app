@@ -46,6 +46,9 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,json}'],
+        // Tesseract assets are large; load/cache them on first OCR instead of
+        // bloating the install-time precache.
+        globIgnores: ['**/tesseract/**'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
@@ -69,6 +72,18 @@ export default defineConfig({
               expiration: {
                 maxEntries: 120,
                 maxAgeSeconds: 60 * 60 * 24,
+              },
+            },
+          },
+          {
+            urlPattern: /\/tesseract\/v7\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'tesseract-assets',
+              cacheableResponse: { statuses: [0, 200] },
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
               },
             },
           },

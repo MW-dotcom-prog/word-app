@@ -200,3 +200,70 @@ describe('state persistence', () => {
     expect(normalized?.favorites).toEqual({ abandon: '2026-10-18' });
   });
 });
+
+describe('custom lists persistence', () => {
+  it('defaults to no custom lists and round-trips saved lists', () => {
+    expect(createDefaultState().customLists).toEqual([]);
+
+    const storage = new MemoryStorage();
+    const state = createDefaultState();
+    state.customLists = [
+      {
+        id: 'custom-abc123',
+        name: '我的词库',
+        createdAt: '2026-12-03T08:00:00.000Z',
+        words: ['Abandon', 'DNA'],
+      },
+    ];
+
+    saveState(state, storage);
+    expect(loadState(storage).customLists).toEqual(state.customLists);
+  });
+
+  it('normalizes custom lists and keeps a valid custom active id', () => {
+    const normalized = normalizeState({
+      version: 1,
+      settings: { activeListId: 'custom-abc123' },
+      customLists: [
+        {
+          id: 'custom-abc123',
+          name: '  My Words  ',
+          createdAt: '2026-12-03',
+          words: ['apple', 'Apple', '', '苹果', 'banana', 'banana'],
+        },
+        { id: 'bad', name: 'x', words: ['apple'] },
+        { id: 'custom-abc123', name: 'duplicate', words: ['cherry'] },
+      ],
+    });
+
+    expect(normalized?.customLists).toEqual([
+      {
+        id: 'custom-abc123',
+        name: 'My Words',
+        createdAt: '2026-12-03',
+        words: ['apple', 'banana'],
+      },
+    ]);
+    expect(normalized?.settings.activeListId).toBe('custom-abc123');
+  });
+
+  it('falls back from a missing custom active id', () => {
+    const normalized = normalizeState({
+      version: 1,
+      settings: { activeListId: 'custom-missing' },
+    });
+    expect(normalized?.settings.activeListId).toBe('gaokao');
+    expect(normalized?.customLists).toEqual([]);
+  });
+
+  it('preserves other active list ids', () => {
+    expect(
+      normalizeState({ version: 1, settings: { activeListId: 'ielts' } })?.settings
+        .activeListId,
+    ).toBe('ielts');
+    expect(
+      normalizeState({ version: 1, settings: { activeListId: 'unknown' } })?.settings
+        .activeListId,
+    ).toBe('unknown');
+  });
+});

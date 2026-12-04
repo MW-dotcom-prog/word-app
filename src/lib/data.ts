@@ -1,4 +1,4 @@
-import type { DataMeta, DictEntry, WordListMeta } from '../types';
+import type { DataMeta, DictEntry } from '../types';
 
 const DATA_BASE = `${import.meta.env.BASE_URL}data/`;
 
@@ -64,16 +64,4 @@ export function indexDictionary(dictionary: DictEntry[]): Map<string, DictEntry>
     index.set(entry.w.toLowerCase(), entry);
   }
   return index;
-}
-
-export function findActiveList(
-  meta: DataMeta | null,
-  activeListId: string,
-): WordListMeta | null {
-  if (!meta) return null;
-  return meta.lists.find((list) => list.id === activeListId) ?? meta.lists[0] ?? null;
-}
-
-export function listName(meta: DataMeta | null, listId: string): string {
-  return meta?.lists.find((list) => list.id === listId)?.short ?? listId;
 }

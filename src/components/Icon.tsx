@@ -19,7 +19,9 @@ export type IconName =
   | 'trash'
   | 'sparkle'
   | 'bookmark'
-  | 'shuffle';
+  | 'shuffle'
+  | 'upload'
+  | 'image';
 
 const PATHS: Record<IconName, ReactNode> = {
   home: (
@@ -127,6 +129,20 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M3 17h3.5c1.6 0 2.9-1.3 4.1-3" />
       <path d="M13.4 9.8C14.4 8.1 15.4 7 17.5 7H21" />
       <path d="M18 4l3 3-3 3" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 16V4" />
+      <path d="m7 9 5-5 5 5" />
+      <path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <circle cx="8.5" cy="9.5" r="1.6" />
+      <path d="m21 15-5-5L5 20" />
     </>
   ),
 };

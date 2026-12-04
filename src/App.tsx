@@ -4,6 +4,7 @@ import { BottomNav } from './components/BottomNav';
 import { ReminderWatcher } from './components/ReminderWatcher';
 import TodayPage from './pages/Today';
 import ListsPage from './pages/Lists';
+import CustomListPage from './pages/CustomList';
 import DictionaryPage from './pages/Dictionary';
 import FavoritesPage from './pages/Favorites';
 import StatsPage from './pages/Stats';
@@ -66,6 +67,7 @@ export default function App() {
       <Route element={<AppLayout />}>
         <Route path="/" element={<TodayPage />} />
         <Route path="/lists" element={<ListsPage />} />
+        <Route path="/lists/:listId" element={<CustomListPage />} />
         <Route path="/dictionary" element={<DictionaryPage />} />
         <Route path="/favorites" element={<FavoritesPage />} />
         <Route path="/stats" element={<StatsPage />} />

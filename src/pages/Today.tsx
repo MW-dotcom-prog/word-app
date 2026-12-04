@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ErrorState, LoadingState, ProgressBar, StatTile } from '../components/Common';
 import { Icon } from '../components/Icon';
-import { findActiveList, loadListKeys, loadMeta } from '../lib/data';
+import { loadMeta } from '../lib/data';
 import { formatDateLabel, todayKey } from '../lib/date';
 import {
   computeStreak,
@@ -13,6 +13,7 @@ import {
 } from '../lib/selectors';
 import { accuracyPercent } from '../lib/srs';
 import { useAsync } from '../lib/useAsync';
+import { loadKeysForList, resolveActiveList } from '../lib/wordLists';
 import { useAppState } from '../state/AppState';
 
 function greetingForHour(hour: number): string {
@@ -28,13 +29,16 @@ export default function TodayPage() {
   const [greeting] = useState(() => greetingForHour(new Date().getHours()));
 
   const metaState = useAsync(loadMeta, []);
-  const activeList = findActiveList(metaState.data, state.settings.activeListId);
+  const activeList = resolveActiveList(metaState.data, state);
   const keysState = useAsync<{ listId: string | null; keys: string[] }>(
     async () => {
       if (!activeList) return { listId: null, keys: [] };
-      return { listId: activeList.id, keys: await loadListKeys(activeList.id) };
+      return {
+        listId: activeList.id,
+        keys: await loadKeysForList(state, activeList.id),
+      };
     },
-    [activeList?.id],
+    [activeList?.id, state.customLists],
   );
 
   const daily = getDaily(state, today);
@@ -69,6 +73,9 @@ export default function TodayPage() {
   const listKeys = keysState.data.keys;
   const learned = getLearnedCount(listKeys, state.progress);
   const total = listKeys.length;
+  const unlearnedCount = listKeys.filter((key) => !state.progress[key]).length;
+  const pendingNew = Math.min(remaining, unlearnedCount);
+  const listExhausted = unlearnedCount === 0;
 
   return (
     <div className="page home-page">
@@ -107,17 +114,25 @@ export default function TodayPage() {
       <div className="action-grid">
         <Link to="/learn" className="action-card">
           <span className="action-icon">
-            <Icon name={remaining === 0 ? 'arrow-right' : 'book'} size={22} />
+            <Icon name={remaining === 0 || listExhausted ? 'arrow-right' : 'book'} size={22} />
           </span>
           <span className="action-body">
             <span className="action-label">今日新词</span>
-            <strong>{remaining === 0 ? '已完成 · 继续' : `${remaining} 个待学`}</strong>
+            <strong>
+              {listExhausted
+                ? '词库已学完'
+                : remaining === 0
+                  ? '已完成 · 继续'
+                  : `${pendingNew} 个待学`}
+            </strong>
             <span className="action-hint">
-              {remaining === 0
-                ? `今天已学 ${daily.newCount} 个，可继续加练`
-                : state.settings.studyOrder === 'random'
-                  ? '乱序学习'
-                  : '按词库顺序学习'}
+              {listExhausted
+                ? '切换词库，或等待复习'
+                : remaining === 0
+                  ? `今天已学 ${daily.newCount} 个，可继续加练`
+                  : state.settings.studyOrder === 'random'
+                    ? '乱序学习'
+                    : '按词库顺序学习'}
             </span>
           </span>
           <Icon name="chevron-right" size={17} className="action-chevron" />
